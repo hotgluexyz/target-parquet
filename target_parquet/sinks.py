@@ -146,10 +146,12 @@ class ParquetSink(BatchSink):
 
     @property
     def max_size(self) -> int:
+        """In-memory batch record cap from env or target config."""
         return resolve_batch_max_size(self._config, self.logger)
 
     @property
     def max_batch_bytes(self) -> int:
+        """Estimated row-payload byte cap per batch (0 disables the byte limit)."""
         return resolve_batch_max_bytes(self._config, self.logger)
 
     @property
