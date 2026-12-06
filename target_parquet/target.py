@@ -5,7 +5,7 @@ from typing import Set
 from singer_sdk import typing as th
 from singer_sdk.target_base import Target
 
-from target_parquet.checkpoints import append_checkpoint
+from target_parquet.checkpoints import append_checkpoint, finished_completed_streams
 from target_parquet.sinks import ParquetSink
 from target_parquet.writers import Writers
 
@@ -31,6 +31,7 @@ class TargetParquet(Target):
         # Streams the target has processed (schema/record seen or files written).
         # Checkpoint write keeps only those without starting_replication_value.
         self._processed_streams: Set[str] = set()
+        self._drained_completed_streams: Set[str] = set()
 
     def _note_record_stream(self, stream_name: str) -> None:
         """Track streams the target has processed for completed_streams."""
@@ -51,8 +52,19 @@ class TargetParquet(Target):
 
     def _process_state_message(self, message_dict: dict) -> None:
         # Mid-sync: full batches are flushed via drain_one (no state emit).
-        # Checkpoint here when the tap's STATE arrives so chunk files match state.
+        # A final STATE marks a stream complete, so first flush its partial batch.
+        # That keeps a completed bookmark from advancing beyond durable parquet.
         super()._process_state_message(message_dict)
+        completed_streams = finished_completed_streams(
+            self._latest_state,
+            self._processed_streams,
+        )
+        for stream_name in completed_streams:
+            if stream_name in self._drained_completed_streams:
+                continue
+            if self.sink_exists(stream_name):
+                self.drain_one(self.get_sink(stream_name))
+            self._drained_completed_streams.add(stream_name)
         append_checkpoint(
             self._latest_state,
             Writers()._last_files,
