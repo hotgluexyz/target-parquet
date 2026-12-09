@@ -2,8 +2,8 @@
 
 from typing import Set
 
-from singer_sdk import typing as th
-from singer_sdk.target_base import Target
+from hotglue_singer_sdk import typing as th
+from hotglue_singer_sdk.target_base import Target
 
 from target_parquet.checkpoints import append_checkpoint, finished_completed_streams
 from target_parquet.sinks import ParquetSink
