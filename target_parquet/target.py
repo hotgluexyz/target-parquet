@@ -62,18 +62,25 @@ class TargetParquet(Target):
         # The end of input can happen while the SDK still marks the stream as in progress.
         if isinstance(bookmark, dict) and not is_stream_completed(bookmark):
             return False
-        sink = self._sinks_active.get(stream_name)
-        # Records left in an unfinished batch stay in memory until the input ends. Write them now so the parquet file named by the checkpoint contains every record of this completed stream.
-        if sink is not None:
-            self.drain_one(sink)
-        Writers().close_one(stream_name)
+        self._flush_stream(stream_name)
         # The executor keeps a completed stream only when its parquet file exists, so do not record a stream that wrote none.
         if closed_parquet_for_stream(stream_name) is None:
             return False
         self._completed_streams.append(stream_name)
         return True
 
+    def _flush_stream(self, stream_name: str) -> None:
+        # Records left in an unfinished batch stay in memory until the input ends. Write them now so the parquet files named by the checkpoint contain every record received for this stream.
+        sink = self._sinks_active.get(stream_name)
+        if sink is not None:
+            self.drain_one(sink)
+        Writers().close_one(stream_name)
+
     def _write_checkpoint_file(self) -> None:
+        # A child stream completes after its first parent record and keeps receiving records for later parents,
+        # so flush every completed stream, not only the one that just completed.
+        for name in self._completed_streams:
+            self._flush_stream(name)
         # The executor reads completed_streams to decide which files to keep, last_files to check those files on S3, and state to pass bookmarks to HotglueSingerSDK.
         last_files: Dict[str, str] = {}
         completed_streams: List[str] = []

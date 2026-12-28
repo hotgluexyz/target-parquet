@@ -160,3 +160,43 @@ def test_endofpipe_does_not_complete_stream_with_starting_marker(tmp_path, monke
 
     assert "orders" not in target._completed_streams
     assert not os.path.isfile("checkpoint.json")
+
+
+def test_checkpoint_flushes_records_received_after_stream_completed(tmp_path, monkeypatch):
+    import pyarrow.parquet as pq
+
+    monkeypatch.chdir(tmp_path)
+    _reset_writers()
+    target = TargetParquet(config={}, parse_env_config=False, validate_config=False)
+    target._process_schema_message(STREAM_A_SCHEMA)
+    target._process_record_message(
+        {"type": "RECORD", "stream": "orders", "record": {"id": 1}}
+    )
+    # A child stream's partition bookmark completes after its first parent record.
+    orders_bookmark = {"partitions": [{"context": {"parent": 1}, "replication_key_value": 1}]}
+    target._process_state_message(
+        {"type": "STATE", "value": {"bookmarks": {"orders": orders_bookmark}}}
+    )
+    target._process_record_message(
+        {"type": "RECORD", "stream": "orders", "record": {"id": 2}}
+    )
+    target._process_schema_message(STREAM_B_SCHEMA)
+    target._process_record_message(
+        {"type": "RECORD", "stream": "customers", "record": {"id": 1}}
+    )
+    target._process_state_message(
+        {
+            "type": "STATE",
+            "value": {"bookmarks": {"orders": orders_bookmark, "customers": {}}},
+        }
+    )
+
+    payload = json.loads((tmp_path / "checkpoint.json").read_text())
+    assert payload["completed_streams"] == ["orders", "customers"]
+    orders_ids = [
+        row
+        for name in sorted(os.listdir("."))
+        if name.startswith("orders-") and name.endswith(".parquet")
+        for row in pq.read_table(name).column("id").to_pylist()
+    ]
+    assert sorted(orders_ids) == [1, 2]
